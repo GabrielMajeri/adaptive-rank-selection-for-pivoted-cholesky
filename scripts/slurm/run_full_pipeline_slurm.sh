@@ -54,8 +54,15 @@ uv run scripts/adaptive_rank_selection.py \
     --seed $SEED \
     --pivoting-strategy $PIVOTING_STRATEGY
 
-# Plot a comparison of the exhaustive and adaptive methods
-uv run scripts/plot_exhaustive_vs_adaptive_methods.py \
+# Run the heuristic rank selection method
+uv run scripts/heuristic_rank_selection.py \
+    --dataset $DATASET \
+    --num-points $NUM_POINTS \
+    --seed $SEED \
+    --pivoting-strategy $PIVOTING_STRATEGY
+
+# Plot a comparison of the exhaustive, adaptive, and heuristic methods
+uv run scripts/plot_method_comparison.py \
     --dataset $DATASET \
     --num-points $NUM_POINTS \
     --seed $SEED \

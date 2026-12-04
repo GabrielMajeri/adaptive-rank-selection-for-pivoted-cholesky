@@ -39,10 +39,19 @@ uv run scripts/exhaustive_rank_search.py \
 uv run scripts/adaptive_rank_selection.py \
     --dataset $DATASET \
     --num-points $NUM_POINTS \
+    --interpolation-exponent-fitting-subset-size 1000 \
+    --interpolation-exponent-fitting-step-size 100 \
+    --iteration-count-scaling-constant-fitting-step-size 100 \
     --pivoting-strategy $PIVOTING_STRATEGY
 
-# Plot a comparison of the exhaustive and adaptive methods
-uv run scripts/plot_exhaustive_vs_adaptive_methods.py \
+# Run the heuristic rank selection method
+uv run scripts/heuristic_rank_selection.py \
+    --dataset $DATASET \
+    --num-points $NUM_POINTS \
+    --pivoting-strategy $PIVOTING_STRATEGY
+
+# Plot a comparison of the exhaustive, adaptive, and heuristic methods
+uv run scripts/plot_method_comparison.py \
     --dataset $DATASET \
     --num-points $NUM_POINTS \
     --pivoting-strategy $PIVOTING_STRATEGY \

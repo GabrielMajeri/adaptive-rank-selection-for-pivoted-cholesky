@@ -63,6 +63,21 @@ class AdaptiveRankSelectionResults(ExperimentResults):
     real_elapsed_time: float
 
 
+class HeuristicRankSelectionResults(ExperimentResults):
+    "Data class to store the results of the heuristic rank selection experiment."
+
+    heuristic_m: float
+    heuristic_k_min: float
+    used_molecule_specific_hyperparameters: bool
+
+    recommended_rank: int
+
+    num_iterations: int
+    residual_error_norm: float
+    converged: bool
+    real_elapsed_time: float
+
+
 def conjugate_gradient_iterations_bound(
     conditioning_number: float,
     initial_residual_error_norm: float,

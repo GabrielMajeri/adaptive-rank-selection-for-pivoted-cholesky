@@ -72,8 +72,15 @@ def launch_slurm_job(
         --kernel-function {kernel_function.value} \
         --pivoting-strategy {pivoting_strategy.value}
 
-    # Plot a comparison of the exhaustive and adaptive methods
-    uv run scripts/plot_exhaustive_vs_adaptive_methods.py \
+    # Run the heuristic rank selection method
+    uv run scripts/heuristic_rank_selection.py \
+        --dataset {dataset} \
+        --num-points {num_points} \
+        --kernel-function {kernel_function.value} \
+        --pivoting-strategy {pivoting_strategy.value}
+
+    # Plot a comparison of the exhaustive, adaptive, and heuristic methods
+    uv run scripts/plot_method_comparison.py \
         --dataset {dataset} \
         --num-points {num_points} \
         --kernel-function {kernel_function.value} \
