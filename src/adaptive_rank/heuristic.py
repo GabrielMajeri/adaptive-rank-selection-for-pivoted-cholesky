@@ -93,3 +93,25 @@ def estimate_heuristic_runtime(
     return float(
         (system_dimension**3) * ((k_min / rank) ** m + (rank / system_dimension) ** 2)
     )
+
+
+def estimate_sqrt_rank(system_dimension: int) -> int:
+    "Estimate preconditioner rank as round(sqrt(N)), clamped to [1, N]."
+    if system_dimension < 1:
+        raise ValueError("`system_dimension` must be at least 1")
+
+    return max(1, min(system_dimension, round(math.sqrt(system_dimension))))
+
+
+def estimate_log_sqrt_rank(system_dimension: int) -> int:
+    "Estimate preconditioner rank as round(log(N) * sqrt(N)), clamped to [1, N]."
+    if system_dimension < 1:
+        raise ValueError("`system_dimension` must be at least 1")
+
+    return max(
+        1,
+        min(
+            system_dimension,
+            round(math.log(system_dimension) * math.sqrt(system_dimension)),
+        ),
+    )

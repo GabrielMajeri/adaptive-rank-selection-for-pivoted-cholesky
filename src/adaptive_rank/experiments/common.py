@@ -62,6 +62,21 @@ class AdaptiveRankSelectionResults(ExperimentResults):
     converged: bool
     real_elapsed_time: float
 
+    interpolation_exponent_fitting_time: float | None = None
+    iteration_count_scaling_constant_fitting_time: float | None = None
+    calibration_time: float | None = None
+    rank_estimation_time: float | None = None
+
+
+class RankSolveSummary(BaseModel):
+    "Summary of solving the linear system with a specific preconditioner rank."
+
+    rank: int
+    num_iterations: int
+    residual_error_norm: float
+    converged: bool
+    real_elapsed_time: float
+
 
 class HeuristicRankSelectionResults(ExperimentResults):
     "Data class to store the results of the heuristic rank selection experiment."
@@ -76,6 +91,116 @@ class HeuristicRankSelectionResults(ExperimentResults):
     residual_error_norm: float
     converged: bool
     real_elapsed_time: float
+
+    sqrt_n_benchmark: RankSolveSummary | None = None
+    log_n_sqrt_n_benchmark: RankSolveSummary | None = None
+
+
+class TimeRegretBreakdown(BaseModel):
+    "Decomposition of time regret into setup/calibration overhead and solve-only regret."
+
+    setup_time_regret: float | None = None
+    relative_setup_time_regret: float | None = None
+    solve_time_regret: float
+    relative_solve_time_regret: float
+    total_time_regret: float | None = None
+    relative_total_time_regret: float | None = None
+    interpolation_exponent_fitting_time: float | None = None
+    iteration_count_scaling_constant_fitting_time: float | None = None
+    rank_estimation_time: float | None = None
+
+
+class MethodComparisonMetrics(BaseModel):
+    "Comparison metrics for a single rank selection method relative to the empirical optimum."
+
+    selected_rank: int
+    elapsed_time: float
+    measured_elapsed_time: float | None = None
+    converged: bool | None = None
+    rank_offset: int
+    relative_rank_error: float
+    time_regret: float
+    relative_time_regret: float
+    time_regret_breakdown: TimeRegretBreakdown | None = None
+
+
+class MethodComparisonResults(BaseModel):
+    "Data class to store comparison metrics (including time regret) across rank selection methods."
+
+    dataset: str
+    num_points: int
+    seed: int | None
+    kernel_function: str
+    pivoting_strategy: str
+    max_rank: int
+    rank_step: int
+
+    empirical_minimum_rank: int
+    empirical_minimum_time: float
+
+    adaptive: MethodComparisonMetrics
+    heuristic: MethodComparisonMetrics | None = None
+    sqrt_n: MethodComparisonMetrics | None = None
+    log_n_sqrt_n: MethodComparisonMetrics | None = None
+
+
+def compute_time_regret(chosen_time: float, optimal_time: float) -> tuple[float, float]:
+    """Compute absolute and relative time regret relative to the empirical optimal time."""
+    if optimal_time <= 0:
+        raise ValueError("`optimal_time` must be positive")
+
+    time_regret = chosen_time - optimal_time
+    relative_time_regret = time_regret / optimal_time
+    return time_regret, relative_time_regret
+
+
+def compute_adaptive_time_regret_breakdown(
+    solve_time: float,
+    optimal_time: float,
+    *,
+    interpolation_exponent_fitting_time: float | None = None,
+    iteration_count_scaling_constant_fitting_time: float | None = None,
+    calibration_time: float | None = None,
+    rank_estimation_time: float | None = None,
+) -> TimeRegretBreakdown:
+    """Decompose adaptive method time regret into calibration setup overhead and solve regret."""
+    solve_time_regret, relative_solve_time_regret = compute_time_regret(
+        solve_time, optimal_time
+    )
+
+    resolved_calibration_time = calibration_time
+    if (
+        resolved_calibration_time is None
+        and interpolation_exponent_fitting_time is not None
+        and iteration_count_scaling_constant_fitting_time is not None
+    ):
+        resolved_calibration_time = (
+            interpolation_exponent_fitting_time
+            + iteration_count_scaling_constant_fitting_time
+        )
+
+    if resolved_calibration_time is not None:
+        setup_time_regret = resolved_calibration_time
+        relative_setup_time_regret = setup_time_regret / optimal_time
+        total_time_regret = setup_time_regret + solve_time_regret
+        relative_total_time_regret = total_time_regret / optimal_time
+    else:
+        setup_time_regret = None
+        relative_setup_time_regret = None
+        total_time_regret = None
+        relative_total_time_regret = None
+
+    return TimeRegretBreakdown(
+        setup_time_regret=setup_time_regret,
+        relative_setup_time_regret=relative_setup_time_regret,
+        solve_time_regret=solve_time_regret,
+        relative_solve_time_regret=relative_solve_time_regret,
+        total_time_regret=total_time_regret,
+        relative_total_time_regret=relative_total_time_regret,
+        interpolation_exponent_fitting_time=interpolation_exponent_fitting_time,
+        iteration_count_scaling_constant_fitting_time=iteration_count_scaling_constant_fitting_time,
+        rank_estimation_time=rank_estimation_time,
+    )
 
 
 def conjugate_gradient_iterations_bound(

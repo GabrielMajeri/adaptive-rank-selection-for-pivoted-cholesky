@@ -353,8 +353,10 @@ def main(
     )
 
     end_time = perf_counter()
-    duration = end_time - start_time
-    print(f"Interpolation exponent fitted in {duration:.4g} seconds.")
+    interpolation_exponent_fitting_time = end_time - start_time
+    print(
+        f"Interpolation exponent fitted in {interpolation_exponent_fitting_time:.4g} seconds."
+    )
 
     print(f"Fitted interpolation exponent: {interpolation_exponent:.4g}")
 
@@ -411,8 +413,14 @@ def main(
         iteration_count_scaling_constant_fitting_step_size,
     )
     end_time = perf_counter()
-    duration = end_time - start_time
-    print(f"Iteration count scaling constant fitted in {duration:.4g} seconds.")
+    iteration_count_scaling_constant_fitting_time = end_time - start_time
+    calibration_time = (
+        interpolation_exponent_fitting_time
+        + iteration_count_scaling_constant_fitting_time
+    )
+    print(
+        f"Iteration count scaling constant fitted in {iteration_count_scaling_constant_fitting_time:.4g} seconds."
+    )
 
     print(
         f"Fitted iteration count scaling constant: {iteration_count_scaling_constant:.4g}"
@@ -484,11 +492,11 @@ def main(
             break
 
     end_time = perf_counter()
-    duration = end_time - start_time
+    rank_estimation_time = end_time - start_time
 
     print("Minimal estimated time is achieved for k =", best_rank)
     print("Minimal estimated time (number of operations):", best_estimated_time)
-    print(f"Time taken to estimate the best rank: {duration:.4g} seconds")
+    print(f"Time taken to estimate the best rank: {rank_estimation_time:.4g} seconds")
 
     print("Plotting the theoretical model parameters...")
     plots_directory = (
@@ -589,6 +597,10 @@ def main(
         residual_error_norm=residual_error_norm,
         converged=converged,
         real_elapsed_time=real_elapsed_time,
+        interpolation_exponent_fitting_time=interpolation_exponent_fitting_time,
+        iteration_count_scaling_constant_fitting_time=iteration_count_scaling_constant_fitting_time,
+        calibration_time=calibration_time,
+        rank_estimation_time=rank_estimation_time,
     )
 
     print("Saving results to disk...")

@@ -8,9 +8,14 @@ from rich import print
 
 from adaptive_rank.datasets.utils import load_dataset
 from adaptive_rank.experiments import warm_up_code
-from adaptive_rank.experiments.common import HeuristicRankSelectionResults
+from adaptive_rank.experiments.common import (
+    HeuristicRankSelectionResults,
+    RankSolveSummary,
+)
 from adaptive_rank.heuristic import (
     estimate_heuristic_rank,
+    estimate_log_sqrt_rank,
+    estimate_sqrt_rank,
     get_heuristic_hyperparameters,
 )
 from adaptive_rank.interface import (
@@ -32,6 +37,7 @@ from adaptive_rank.preconditioner import (
     UniformlyRandomPivotedCholeskyPreconditioner,
 )
 from adaptive_rank.solver import PreconditionedConjugateGradientSolver
+from adaptive_rank.types import Vector
 
 
 def _construct_preconditioner(
@@ -65,6 +71,59 @@ def _construct_preconditioner(
             preconditioner_regularization_factor,
         )
     raise ValueError(f"Unsupported pivoting strategy: {pivoting_strategy.value}")
+
+
+def _solve_with_rank(
+    K_adapted: MatrixInterface,
+    b: Vector,
+    rank: int,
+    pivoting_strategy: PivotedCholeskyStrategy,
+    preconditioner_regularization_factor: float,
+    seed: int | None,
+    tolerance: float,
+    max_iterations: int,
+    label: str,
+) -> RankSolveSummary:
+    """Solve the linear system with a preconditioner of `rank` and time the run."""
+    print(
+        f"Solving the system using PCG with {label} preconditioner rank k = {rank}..."
+    )
+    start_time = perf_counter()
+
+    preconditioner = _construct_preconditioner(
+        K_adapted,
+        rank,
+        pivoting_strategy,
+        preconditioner_regularization_factor,
+        seed,
+    )
+    preconditioner.compute_full()
+
+    solver = PreconditionedConjugateGradientSolver(
+        K_adapted, b, preconditioner, tolerance
+    )
+    solution, num_iterations = solver.solve(max_iterations)
+
+    end_time = perf_counter()
+    real_elapsed_time = end_time - start_time
+
+    residual_error_norm = np.linalg.vector_norm(K_adapted @ solution - b).item()
+    converged = (num_iterations < max_iterations) and (residual_error_norm <= tolerance)
+
+    print(f"[{label}] Residual error norm:", residual_error_norm)
+    print(f"[{label}] Number of iterations:", num_iterations)
+    print(f"[{label}] Converged:", converged)
+    print(
+        f"[{label}] Time taken to solve the system (rank k = {rank}): {real_elapsed_time:.4g} seconds"
+    )
+
+    return RankSolveSummary(
+        rank=rank,
+        num_iterations=num_iterations,
+        residual_error_norm=residual_error_norm,
+        converged=converged,
+        real_elapsed_time=real_elapsed_time,
+    )
 
 
 def main(
@@ -198,13 +257,20 @@ def main(
     )
 
     recommended_rank = estimate_heuristic_rank(N, m=resolved_m, k_min=resolved_k_min)
+    sqrt_rank = estimate_sqrt_rank(N)
+    log_sqrt_rank = estimate_log_sqrt_rank(N)
     print(
         f"Heuristic hyperparameters: m = {resolved_m}, k_min = {resolved_k_min} "
         f"(molecule-specific: {used_molecule_specific})"
     )
     print(
-        f"Recommended preconditioner rank: k = {recommended_rank} "
+        f"Recommended preconditioner rank (RoT): k = {recommended_rank} "
         f"({recommended_rank / N * 100:.2f}% of N = {N})"
+    )
+    print(f"Benchmark rank sqrt(N): k = {sqrt_rank} ({sqrt_rank / N * 100:.2f}% of N)")
+    print(
+        f"Benchmark rank log(N)*sqrt(N): k = {log_sqrt_rank} "
+        f"({log_sqrt_rank / N * 100:.2f}% of N)"
     )
 
     if use_keops:
@@ -240,36 +306,38 @@ def main(
 
     warm_up_code(N)
 
-    print(
-        f"Solving the system using PCG with heuristic preconditioner rank k = {recommended_rank}..."
-    )
-    start_time = perf_counter()
-
-    preconditioner = _construct_preconditioner(
+    rot_summary = _solve_with_rank(
         K_adapted,
+        b,
         recommended_rank,
         pivoting_strategy,
         preconditioner_regularization_factor,
         seed,
+        tolerance,
+        max_iterations,
+        label="heuristic (RoT)",
     )
-    preconditioner.compute_full()
-
-    solver = PreconditionedConjugateGradientSolver(
-        K_adapted, b, preconditioner, tolerance
+    sqrt_summary = _solve_with_rank(
+        K_adapted,
+        b,
+        sqrt_rank,
+        pivoting_strategy,
+        preconditioner_regularization_factor,
+        seed,
+        tolerance,
+        max_iterations,
+        label="sqrt(N)",
     )
-    solution, num_iterations = solver.solve(max_iterations)
-
-    end_time = perf_counter()
-    real_elapsed_time = end_time - start_time
-
-    residual_error_norm = np.linalg.vector_norm(K_adapted @ solution - b).item()
-    converged = (num_iterations < max_iterations) and (residual_error_norm <= tolerance)
-
-    print("Residual error norm:", residual_error_norm)
-    print("Number of iterations:", num_iterations)
-    print("Converged:", converged)
-    print(
-        f"Time taken to solve the system (with heuristic preconditioner rank k = {recommended_rank}): {real_elapsed_time:.4g} seconds"
+    log_sqrt_summary = _solve_with_rank(
+        K_adapted,
+        b,
+        log_sqrt_rank,
+        pivoting_strategy,
+        preconditioner_regularization_factor,
+        seed,
+        tolerance,
+        max_iterations,
+        label="log(N)*sqrt(N)",
     )
 
     results = HeuristicRankSelectionResults(
@@ -287,10 +355,12 @@ def main(
         heuristic_k_min=resolved_k_min,
         used_molecule_specific_hyperparameters=used_molecule_specific,
         recommended_rank=recommended_rank,
-        num_iterations=num_iterations,
-        residual_error_norm=residual_error_norm,
-        converged=converged,
-        real_elapsed_time=real_elapsed_time,
+        num_iterations=rot_summary.num_iterations,
+        residual_error_norm=rot_summary.residual_error_norm,
+        converged=rot_summary.converged,
+        real_elapsed_time=rot_summary.real_elapsed_time,
+        sqrt_n_benchmark=sqrt_summary,
+        log_n_sqrt_n_benchmark=log_sqrt_summary,
     )
 
     print("Saving results to disk...")
