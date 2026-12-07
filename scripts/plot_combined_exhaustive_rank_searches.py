@@ -21,19 +21,20 @@ def plot_exhaustive_search_results(
 ) -> None:
     # Plot the results of the first run
     ranks = np.asarray(results.ranks)
-    elapsed_times = np.asarray(results.elapsed_times)
-    convergences = np.asarray(results.convergences)
+    elapsed_times = np.asarray(results.elapsed_times, dtype=float)
+    convergences = np.asarray(results.convergences, dtype=np.bool_)
 
-    not_converged = np.where(~np.asarray(convergences, dtype=np.bool))[0]
-    elapsed_times[not_converged] = elapsed_times.max()
+    not_converged = np.where(~convergences)[0]
 
     ax.plot(ranks, elapsed_times, label="Elapsed time")
 
     if len(not_converged) > 0:
-        ax.plot(
+        ax.scatter(
             ranks[not_converged],
             elapsed_times[not_converged],
             color="red",
+            marker="x",
+            zorder=4,
             label="Not converged",
         )
 

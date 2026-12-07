@@ -17,6 +17,7 @@ from adaptive_rank.experiments.common import (
     TimeRegretBreakdown,
     compute_adaptive_time_regret_breakdown,
     compute_time_regret,
+    find_empirical_minimum_index,
 )
 from adaptive_rank.kernels import KernelFunction
 from adaptive_rank.preconditioner import PivotedCholeskyStrategy
@@ -294,31 +295,32 @@ def main(
             "skipping heuristic and benchmark markers in plot."
         )
 
+    ranks = np.asarray(exhaustive_search_results.ranks)
     elapsed_times = np.asarray(exhaustive_search_results.elapsed_times, dtype=float)
+    convergences = np.asarray(exhaustive_search_results.convergences, dtype=np.bool_)
 
     fig, ax = plt.subplots(figsize=(8, 6))
 
-    not_converged = np.where(
-        ~np.asarray(exhaustive_search_results.convergences, dtype=np.bool_)
-    )[0]
-    elapsed_times[not_converged] = elapsed_times.max()
+    not_converged = np.where(~convergences)[0]
 
     ax.plot(
-        exhaustive_search_results.ranks,
+        ranks,
         elapsed_times,
         label="Elapsed time",
     )
 
     if len(not_converged) > 0:
-        ax.plot(
-            np.asarray(exhaustive_search_results.ranks)[not_converged],
+        ax.scatter(
+            ranks[not_converged],
             elapsed_times[not_converged],
             color="red",
+            marker="x",
+            zorder=4,
             label="Not converged",
         )
 
-    # Mark the empirical minimum of the elapsed times from the exhaustive search results
-    empirical_minimum = int(np.argmin(elapsed_times))
+    # Mark the empirical minimum of the elapsed times from the converged exhaustive search results
+    empirical_minimum = find_empirical_minimum_index(elapsed_times, convergences)
     empirical_minimum_rank = exhaustive_search_results.ranks[empirical_minimum]
     empirical_minimum_time = float(elapsed_times[empirical_minimum])
     print("Empirical minimum rank from exhaustive search:", empirical_minimum_rank)

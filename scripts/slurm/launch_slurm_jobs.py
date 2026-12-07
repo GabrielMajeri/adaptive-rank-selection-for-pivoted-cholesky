@@ -200,9 +200,7 @@ def _has_matching_adaptive_result(
         / f"pivoting_{pivoting_strategy.value}"
         / dataset
     )
-    seed_component = (
-        f"_seed_{seed}" if dataset == "random-multivariate-normal" else ""
-    )
+    seed_component = f"_seed_{seed}" if dataset == "random-multivariate-normal" else ""
     preferred = adaptive_dir / f"N_{num_points}{seed_component}.json"
     if preferred.exists():
         return True
@@ -437,9 +435,7 @@ def main(
         ),
     ] = False,
 ) -> None:
-    parsed_steps = _order_steps(
-        tuple(PipelineStep(item) for item in _parse_csv(steps))
-    )
+    parsed_steps = _order_steps(tuple(PipelineStep(item) for item in _parse_csv(steps)))
     dataset_list = _parse_csv(datasets)
     kernel_list = [KernelFunction(item) for item in _parse_csv(kernel_functions)]
     pivoting_list = [

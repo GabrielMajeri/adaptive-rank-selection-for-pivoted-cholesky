@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from adaptive_rank.experiments.common import (
     AdaptiveRankSelectionResults,
     ExhaustiveSearchResults,
+    find_empirical_minimum_index,
 )
 
 EXHAUSTIVE_RESULT_PATTERN = re.compile(
@@ -33,8 +34,7 @@ def extract_result(
 
     elapsed_times = np.asarray(exhaustive_results.elapsed_times, dtype=float)
     convergences = np.asarray(exhaustive_results.convergences, dtype=bool)
-    elapsed_times[~convergences] = elapsed_times.max()
-    empirical_minimum_index = int(np.argmin(elapsed_times))
+    empirical_minimum_index = find_empirical_minimum_index(elapsed_times, convergences)
     empirical_optimal_rank = exhaustive_results.ranks[empirical_minimum_index]
     adaptive_rank = adaptive_results.best_rank
     absolute_rank_error = abs(adaptive_rank - empirical_optimal_rank)

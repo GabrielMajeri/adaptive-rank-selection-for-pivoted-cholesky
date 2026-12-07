@@ -37,8 +37,7 @@ class IterativeSolver(ABC):
 
         self.solution = np.ones_like(biases)
 
-        self.residual_error = self.biases - self.coefficients @ self.solution
-        self.residual_error_norm = np.linalg.vector_norm(self.residual_error).item()
+        self.recompute_residual()
 
         assert tolerance > 0, "Tolerance must be a (small) positive real number"
         self.tolerance = tolerance
@@ -54,7 +53,31 @@ class IterativeSolver(ABC):
     @abstractmethod
     def restart(self, solution: Vector | None = None) -> None: ...
 
-    def solve(self, max_iterations: int = 1000) -> tuple[Vector, int]:
+    def recompute_residual(self) -> None:
+        """Recomputes the residual error and its norm directly from the current solution."""
+        self.residual_error = self.biases - self.coefficients @ self.solution
+        self.residual_error_norm = np.linalg.vector_norm(self.residual_error).item()
+
+    def solve(
+        self,
+        max_iterations: int = 1000,
+        residual_recomputation_interval: int | None = 100,
+    ) -> tuple[Vector, int]:
+        """Solves the linear system up to `max_iterations` iterations.
+
+        Recomputes the exact residual from `b - A x` every
+        `residual_recomputation_interval` iterations (if not None) and whenever
+        the stopping criterion is reached, preventing floating-point drift in
+        recursive residual updates from terminating the solver prematurely.
+        """
+        if (
+            residual_recomputation_interval is not None
+            and residual_recomputation_interval <= 0
+        ):
+            raise ValueError(
+                "`residual_recomputation_interval` must be a positive integer or None"
+            )
+
         num_iterations = 0
 
         while not self.stopping_criterion_reached:
@@ -63,6 +86,12 @@ class IterativeSolver(ABC):
             num_iterations += 1
             if num_iterations >= max_iterations:
                 break
+
+            if (
+                residual_recomputation_interval is not None
+                and num_iterations % residual_recomputation_interval == 0
+            ) or self.stopping_criterion_reached:
+                self.recompute_residual()
 
         return self.solution, num_iterations
 
@@ -160,8 +189,7 @@ class PreconditionedConjugateGradientSolver(IterativeSolver):
         self.descent_direction[:] = 0
         self.delta = 0
 
-        self.residual_error = self.biases - self.coefficients @ self.solution
-        self.residual_error_norm = np.linalg.vector_norm(self.residual_error).item()
+        self.recompute_residual()
 
         self.preconditioned_residual_error_norm = np.linalg.vector_norm(
             self.preconditioner.apply(self.residual_error)

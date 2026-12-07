@@ -3,9 +3,14 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
+import matplotlib.pyplot as plt
+import numpy as np
 import pytest
 
-from adaptive_rank.experiments.common import ExhaustiveSearchResults
+from adaptive_rank.experiments.common import (
+    ExhaustiveSearchResults,
+    find_empirical_minimum_index,
+)
 from adaptive_rank.kernels import KernelFunction
 from adaptive_rank.preconditioner import PivotedCholeskyStrategy
 
@@ -189,3 +194,46 @@ def test_load_model_with_legacy_fallback(tmp_path: Path) -> None:
         plot_method_comparison._load_model_with_legacy_fallback(
             preferred, legacy, ExhaustiveSearchResults, expected_seed=99
         )
+
+
+def test_find_empirical_minimum_index_prefers_converged_runs() -> None:
+    times = np.array([10.0, 25.0, 15.0, 30.0])
+    convergences = np.array([False, True, True, False])
+    assert find_empirical_minimum_index(times, convergences) == 2
+
+    all_failed = np.array([False, False, False, False])
+    assert find_empirical_minimum_index(times, all_failed) == 0
+
+
+def test_exhaustive_plot_does_not_clamp_non_converged_times() -> None:
+    exhaustive_rank_search = _load_module(
+        "exhaustive_rank_search", "scripts/exhaustive_rank_search.py"
+    )
+    results = ExhaustiveSearchResults(
+        dataset="random-multivariate-normal",
+        num_points=100,
+        dimension=16,
+        seed=42,
+        kernel_function="rbf",
+        kernel_matrix_regularization_factor=1e-5,
+        pivoting_strategy="rpcholesky",
+        preconditioner_regularization_factor=1e-5,
+        tolerance=1e-5,
+        max_iterations=5000,
+        ranks=[0, 10, 20, 30],
+        num_iterations=[5000, 100, 80, 60],
+        residual_error_norms=[1.0, 1e-6, 1.01e-5, 1e-6],
+        elapsed_times=[10.0, 5.0, 4.0, 20.0],
+        convergences=[False, True, False, True],
+        pivots=[1.0, 0.5, 0.2, 0.1],
+    )
+
+    fig = plt.figure()
+    exhaustive_rank_search.plot_results(fig, results)
+    ax = fig.axes[0]
+    line = ax.lines[0]
+    assert np.allclose(line.get_ydata(), [10.0, 5.0, 4.0, 20.0])
+    assert len(ax.collections) == 1
+    offsets = ax.collections[0].get_offsets()
+    assert np.allclose(offsets, [[0.0, 10.0], [20.0, 4.0]])
+    plt.close(fig)

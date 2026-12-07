@@ -366,22 +366,22 @@ def solve_system_using_pivoted_cholesky_preconditioner(
 
 def plot_results(figure: Figure, results: ExhaustiveSearchResults) -> None:
     ranks = np.asarray(results.ranks)
-    elapsed_times = np.asarray(results.elapsed_times)
-    # pivots = np.asarray(results.pivots)
-    convergences = np.asarray(results.convergences)
+    elapsed_times = np.asarray(results.elapsed_times, dtype=float)
+    convergences = np.asarray(results.convergences, dtype=np.bool_)
 
-    not_converged = np.where(~np.asarray(convergences, dtype=np.bool))[0]
-    elapsed_times[not_converged] = elapsed_times.max()
+    not_converged = np.where(~convergences)[0]
 
     ax = figure.add_subplot(1, 1, 1)
 
     ax.plot(ranks, elapsed_times, label="Elapsed time")
 
     if len(not_converged) > 0:
-        ax.plot(
+        ax.scatter(
             ranks[not_converged],
             elapsed_times[not_converged],
             color="red",
+            marker="x",
+            zorder=4,
             label="Not converged",
         )
 

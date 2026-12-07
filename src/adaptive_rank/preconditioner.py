@@ -157,6 +157,7 @@ class PivotedCholeskyPreconditioner(IterativePreconditioner, ABC):
 
     _regularization_factor: float
     _capacitance_cholesky: Matrix
+    _capacitance_cholesky_factor: Matrix | None
 
     def __init__(
         self,
@@ -202,15 +203,18 @@ class PivotedCholeskyPreconditioner(IterativePreconditioner, ABC):
         self._regularization_factor = regularization_factor
 
         self._capacitance_cholesky = np.empty(
-            (self._current_allocated_capacity, max_rank), dtype=matrix.dtype
+            (self._current_allocated_capacity, self._current_allocated_capacity),
+            dtype=matrix.dtype,
+            order="F",
         )
+        self._capacitance_cholesky_factor = None
 
     @override
     def apply(self, rhs: Vector) -> Vector:
         """Computes (U^T U + lambda*I)^-1 * v
         using the identity z = (1/reg) * (r - U^T * (U U^T + reg*I)^-1 * U r)
         """
-        if self._current_outer_rank == 0:
+        if self._current_outer_rank == 0 or self._capacitance_cholesky_factor is None:
             # logger.warning(
             #     "The capacitance matrix hasn't been computed yet. Using identity matrix as preconditioner."
             # )
@@ -220,16 +224,25 @@ class PivotedCholeskyPreconditioner(IterativePreconditioner, ABC):
         U = self._preconditioner_upper[:rank, :]
 
         b = U @ rhs
-        b = b.reshape(rank, 1)
 
-        # Small system solve (stable)
-        w = scipy.linalg.cho_solve((self._capacitance_cholesky[:rank, :rank], True), b)
+        # Solve L L^T w = b using the pre-converted Fortran-contiguous factor
+        # so LAPACK/BLAS runs without per-iteration finiteness scans or copies.
+        y = scipy.linalg.solve_triangular(
+            self._capacitance_cholesky_factor,
+            b,
+            lower=True,
+            check_finite=False,
+        )
+        w = scipy.linalg.solve_triangular(
+            self._capacitance_cholesky_factor,
+            y,
+            lower=True,
+            trans="T",
+            overwrite_b=True,
+            check_finite=False,
+        )
 
-        w = w.reshape(-1, 1)
-
-        Ut_w = U.T @ w
-
-        result = rhs - Ut_w.flatten()
+        result = rhs - U.T @ w
         if self._regularization_factor != 0:
             result /= self._regularization_factor
 
@@ -255,6 +268,7 @@ class PivotedCholeskyPreconditioner(IterativePreconditioner, ABC):
             new_capacitance_cholesky = np.empty(
                 (self._current_allocated_capacity, self._current_allocated_capacity),
                 dtype=self._capacitance_cholesky.dtype,
+                order="F",
             )
 
             new_capacitance_cholesky[
@@ -289,8 +303,14 @@ class PivotedCholeskyPreconditioner(IterativePreconditioner, ABC):
             capacitance, lower=True, overwrite_a=True, check_finite=False
         )
 
-        # Copy new values
+        # Store a contiguous Fortran-order factor so `apply()` avoids per-iteration
+        # C-to-Fortran transposes and cache-set conflict spikes.
         self._capacitance_cholesky[:current_rank, :current_rank] = capacitance_cholesky
+        self._capacitance_cholesky_factor = (
+            capacitance_cholesky
+            if capacitance_cholesky.flags.f_contiguous
+            else np.asfortranarray(capacitance_cholesky)
+        )
         self._current_outer_rank = current_rank
 
     @property

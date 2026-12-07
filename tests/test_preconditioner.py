@@ -36,6 +36,48 @@ def test_greedily_pivoted_cholesky_can_compute_full_decomposition() -> None:
     )
 
 
+def test_pivoted_cholesky_capacitance_factor_is_fortran_contiguous_and_accurate() -> (
+    None
+):
+    rng = np.random.default_rng(11)
+    dimension = 40
+    reg = 1e-3
+    A = generate_random_spd_matrix(rng, dimension, regularization_factor=reg)
+
+    preconditioner = GreedilyPivotedCholeskyPreconditioner(
+        matrix=NumPyArrayAdapter(A),
+        max_rank=30,
+        regularization_factor=reg,
+        allocation_size=16,
+    )
+
+    # Partial update where current_rank < allocated capacity (exercises slice path)
+    for _ in range(12):
+        preconditioner.update_inner()
+    preconditioner.update_outer()
+
+    factor = preconditioner._capacitance_cholesky_factor  # pyright: ignore[reportPrivateUsage]
+    assert factor is not None
+    assert factor.flags.f_contiguous
+
+    U = preconditioner._preconditioner_upper[:12, :]  # pyright: ignore[reportPrivateUsage]
+    rhs = rng.normal(size=(dimension,))
+    expected = np.linalg.solve(U.T @ U + reg * np.eye(dimension), rhs)
+    actual = preconditioner.apply(rhs)
+    assert np.allclose(actual, expected, rtol=1e-8, atol=1e-8)
+
+    # Full update where current_rank == max_rank
+    preconditioner.compute_full()
+    full_factor = preconditioner._capacitance_cholesky_factor  # pyright: ignore[reportPrivateUsage]
+    assert full_factor is not None
+    assert full_factor.flags.f_contiguous
+
+    U_full = preconditioner._preconditioner_upper[:30, :]  # pyright: ignore[reportPrivateUsage]
+    expected_full = np.linalg.solve(U_full.T @ U_full + reg * np.eye(dimension), rhs)
+    actual_full = preconditioner.apply(rhs)
+    assert np.allclose(actual_full, expected_full, rtol=1e-8, atol=1e-8)
+
+
 def test_greedily_pivoted_cholesky_decomposition_matches_lapack() -> None:
     rng = np.random.default_rng(7)
 

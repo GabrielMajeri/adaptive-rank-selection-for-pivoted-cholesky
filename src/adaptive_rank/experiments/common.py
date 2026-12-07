@@ -203,6 +203,19 @@ def compute_adaptive_time_regret_breakdown(
     )
 
 
+def find_empirical_minimum_index(
+    elapsed_times: np.ndarray, convergences: np.ndarray
+) -> int:
+    """Return the index of the minimum elapsed time among converged runs,
+    falling back to the overall minimum if no runs converged.
+    """
+    converged_mask = np.asarray(convergences, dtype=np.bool_)
+    if np.any(converged_mask):
+        masked_times = np.where(converged_mask, elapsed_times, np.inf)
+        return int(np.argmin(masked_times))
+    return int(np.argmin(elapsed_times))
+
+
 def conjugate_gradient_iterations_bound(
     conditioning_number: float,
     initial_residual_error_norm: float,

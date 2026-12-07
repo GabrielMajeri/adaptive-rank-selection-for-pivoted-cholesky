@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from conftest import (  # pyright: ignore[reportImplicitRelativeImport]
     generate_random_spd_matrix,
 )
@@ -111,3 +112,96 @@ def test_can_solve_spd_system_using_cg_with_pivoted_cholesky_preconditioner_at_f
 
     assert iterations <= 3
     assert np.linalg.vector_norm(A @ result - b) < tolerance
+
+
+def test_solver_recomputes_residual_at_configured_interval() -> None:
+    rng = np.random.default_rng(123)
+    dimension = 24
+    A, b = generate_random_spd_system(rng, dimension, regularization_factor=1e-4)
+
+    solver = PreconditionedConjugateGradientSolver(
+        coefficients=NumPyArrayAdapter(A),
+        biases=b,
+        preconditioner=IdentityPreconditioner(),
+        tolerance=1e-8,
+    )
+
+    recompute_iterations: list[int] = []
+    original_recompute = solver.recompute_residual
+    step_count = 0
+    original_step = solver.step
+
+    def tracked_step() -> None:
+        nonlocal step_count
+        step_count += 1
+        original_step()
+
+    def tracked_recompute() -> None:
+        recompute_iterations.append(step_count)
+        original_recompute()
+
+    solver.step = tracked_step  # type: ignore[method-assign]
+    solver.recompute_residual = tracked_recompute  # type: ignore[method-assign]
+
+    result, iterations = solver.solve(
+        max_iterations=50, residual_recomputation_interval=5
+    )
+
+    expected_periodic = [k for k in range(5, iterations, 5)]
+    for k in expected_periodic:
+        assert k in recompute_iterations
+    if iterations < 50:
+        assert iterations in recompute_iterations
+    assert np.linalg.vector_norm(A @ result - b) <= 1e-8
+
+
+def test_solver_prevents_premature_exit_from_residual_drift() -> None:
+    rng = np.random.default_rng(7)
+    dimension = 16
+    A, b = generate_random_spd_system(rng, dimension, regularization_factor=1e-3)
+    tolerance = 1e-5
+
+    solver = PreconditionedConjugateGradientSolver(
+        coefficients=NumPyArrayAdapter(A),
+        biases=b,
+        preconditioner=IdentityPreconditioner(),
+        tolerance=tolerance,
+    )
+
+    original_step = solver.step
+    injected_drift = False
+
+    def drifting_step() -> None:
+        nonlocal injected_drift
+        original_step()
+        if not injected_drift:
+            injected_drift = True
+            # Artificially under-report the recursive residual on iteration 1
+            solver.residual_error[:] = 0.0
+            solver.residual_error_norm = tolerance * 0.5
+
+    solver.step = drifting_step  # type: ignore[method-assign]
+
+    result, iterations = solver.solve(
+        max_iterations=200, residual_recomputation_interval=None
+    )
+
+    assert injected_drift
+    assert iterations > 1
+    assert np.linalg.vector_norm(A @ result - b).item() <= tolerance
+
+
+def test_solver_rejects_non_positive_residual_recomputation_interval() -> None:
+    rng = np.random.default_rng(1)
+    A, b = generate_random_spd_system(rng, 8)
+    solver = PreconditionedConjugateGradientSolver(
+        coefficients=NumPyArrayAdapter(A),
+        biases=b,
+        preconditioner=IdentityPreconditioner(),
+    )
+
+    with pytest.raises(ValueError, match="residual_recomputation_interval"):
+        solver.solve(residual_recomputation_interval=0)
+
+    with pytest.raises(ValueError, match="residual_recomputation_interval"):
+        solver.solve(residual_recomputation_interval=-5)
