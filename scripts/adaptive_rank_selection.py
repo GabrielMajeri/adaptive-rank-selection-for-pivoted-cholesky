@@ -34,11 +34,46 @@ from adaptive_rank.kernels import (
 from adaptive_rank.model import TimeComplexityEstimator
 from adaptive_rank.preconditioner import (
     GreedilyPivotedCholeskyPreconditioner,
+    PivotedCholeskyPreconditioner,
     PivotedCholeskyStrategy,
     RandomlyPivotedCholeskyPreconditioner,
     UniformlyRandomPivotedCholeskyPreconditioner,
 )
 from adaptive_rank.solver import PreconditionedConjugateGradientSolver
+
+
+def create_preconditioner(
+    matrix: MatrixInterface,
+    pivoting_strategy: PivotedCholeskyStrategy,
+    max_rank: int,
+    regularization_factor: float,
+    seed: int,
+) -> PivotedCholeskyPreconditioner:
+    """Constructs a pivoted Cholesky preconditioner for the given pivoting strategy."""
+    if pivoting_strategy == PivotedCholeskyStrategy.GREEDY:
+        return GreedilyPivotedCholeskyPreconditioner(
+            matrix,
+            max_rank=max_rank,
+            regularization_factor=regularization_factor,
+        )
+    elif pivoting_strategy == PivotedCholeskyStrategy.UNIFORM_RANDOM:
+        generator = np.random.default_rng(seed)
+        return UniformlyRandomPivotedCholeskyPreconditioner(
+            generator,
+            matrix,
+            max_rank=max_rank,
+            regularization_factor=regularization_factor,
+        )
+    elif pivoting_strategy == PivotedCholeskyStrategy.RPCHOLESKY:
+        generator = np.random.default_rng(seed)
+        return RandomlyPivotedCholeskyPreconditioner(
+            generator,
+            matrix,
+            max_rank=max_rank,
+            regularization_factor=regularization_factor,
+        )
+    else:
+        raise ValueError("Unsupported pivoting strategy")
 
 
 def fit_interpolation_exponent_on_subset(
@@ -67,30 +102,13 @@ def fit_interpolation_exponent_on_subset(
 
     K_adapted = NumPyArrayAdapter(K)
 
-    if pivoting_strategy == PivotedCholeskyStrategy.GREEDY:
-        preconditioner = GreedilyPivotedCholeskyPreconditioner(
-            K_adapted,
-            max_rank=n,
-            regularization_factor=preconditioner_regularization_factor,
-        )
-    elif pivoting_strategy == PivotedCholeskyStrategy.UNIFORM_RANDOM:
-        generator = np.random.default_rng(seed)
-        preconditioner = UniformlyRandomPivotedCholeskyPreconditioner(
-            generator,
-            K_adapted,
-            max_rank=n,
-            regularization_factor=preconditioner_regularization_factor,
-        )
-    elif pivoting_strategy == PivotedCholeskyStrategy.RPCHOLESKY:
-        generator = np.random.default_rng(seed)
-        preconditioner = RandomlyPivotedCholeskyPreconditioner(
-            generator,
-            K_adapted,
-            max_rank=n,
-            regularization_factor=preconditioner_regularization_factor,
-        )
-    else:
-        raise ValueError("Unsupported pivoting strategy")
+    preconditioner = create_preconditioner(
+        K_adapted,
+        pivoting_strategy=pivoting_strategy,
+        max_rank=n,
+        regularization_factor=preconditioner_regularization_factor,
+        seed=seed,
+    )
 
     ranks: list[int] = []
     eigenvalue_estimates: list[float] = []
@@ -135,13 +153,16 @@ def fit_interpolation_exponent_on_subset(
 def fit_iteration_count_scaling_constant(
     vectors: np.ndarray,
     targets: np.ndarray,
+    kernel_function: KernelFunction,
     kernel_matrix_regularization_factor: float,
+    pivoting_strategy: PivotedCholeskyStrategy,
     preconditioner_regularization_factor: float,
     initial_residual_error_norm: float,
     tolerance: float,
     interpolation_exponent: float,
     max_iterations: int,
     rank_step_size: int,
+    seed: int,
 ) -> float:
     """Fits the scaling constant used for estimating the number of iterations
     of the preconditioned conjugate gradient solver, by comparing the estimated number of iterations
@@ -149,16 +170,23 @@ def fit_iteration_count_scaling_constant(
     """
     n = vectors.shape[0]
 
-    K = rbf_kernel(vectors, vectors) + kernel_matrix_regularization_factor * np.eye(
-        n, dtype=np.float64
-    )
+    if kernel_function == KernelFunction.RBF:
+        K = rbf_kernel(vectors, vectors)
+    elif kernel_function == KernelFunction.EXPONENTIAL:
+        K = exponential_kernel(vectors, vectors)
+    else:
+        raise ValueError("Unsupported kernel function")
+
+    K += kernel_matrix_regularization_factor * np.eye(n, dtype=np.float64)
 
     K_adapted = NumPyArrayAdapter(K)
 
-    preconditioner = GreedilyPivotedCholeskyPreconditioner(
-        NumPyArrayAdapter(K),
+    preconditioner = create_preconditioner(
+        K_adapted,
+        pivoting_strategy=pivoting_strategy,
         max_rank=n,
         regularization_factor=preconditioner_regularization_factor,
+        seed=seed,
     )
 
     ranks: list[int] = []
@@ -404,13 +432,16 @@ def main(
     iteration_count_scaling_constant = fit_iteration_count_scaling_constant(
         subset_vectors,
         subset_targets,
+        kernel_function,
         kernel_matrix_regularization_factor,
+        pivoting_strategy,
         preconditioner_regularization_factor,
         initial_residual_error_norm,
         tolerance,
         interpolation_exponent,
         max_iterations,
         iteration_count_scaling_constant_fitting_step_size,
+        seed if seed else 0,
     )
     end_time = perf_counter()
     iteration_count_scaling_constant_fitting_time = end_time - start_time
@@ -431,10 +462,12 @@ def main(
 
     start_time = perf_counter()
 
-    preconditioner = GreedilyPivotedCholeskyPreconditioner(
+    preconditioner = create_preconditioner(
         K_adapted,
+        pivoting_strategy=pivoting_strategy,
         max_rank=N,
         regularization_factor=preconditioner_regularization_factor,
+        seed=seed if seed else 0,
     )
 
     time_complexity_estimator = TimeComplexityEstimator()
