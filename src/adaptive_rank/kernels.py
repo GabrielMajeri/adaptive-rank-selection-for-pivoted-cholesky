@@ -41,12 +41,14 @@ def rbf_kernel(X: Array, Y: Array, bandwidth: float | None = None) -> Array:
     return np.exp(-result / (2 * bandwidth**2))
 
 
-def rbf_kernel_keops(X: Array, Y: Array) -> LazyTensor:
+def rbf_kernel_keops(X: Array, Y: Array, bandwidth: float | None = None) -> LazyTensor:
     """Constructs a new PyKeOps `LazyTensor` which computes the evaluation of the
     radial basis function (exponential) kernel on two sets of vectors.
 
     See the documentation for the `rbf_kernel` function for more details.
     """
+    if bandwidth is None:
+        bandwidth = math.sqrt(X.shape[-1])
 
     X_i = LazyTensor(X[:, np.newaxis, :])
     Y_j = LazyTensor(Y[np.newaxis, :, :])
@@ -55,7 +57,7 @@ def rbf_kernel_keops(X: Array, Y: Array) -> LazyTensor:
     D_ij = ((X_i - Y_j) ** 2).sum(dim=2)
 
     # Matrix of K(x_i, x_j)'s
-    K_ij = (-D_ij / X.shape[-1]).exp()
+    K_ij = (-D_ij / (2 * bandwidth**2)).exp()
 
     return K_ij
 
