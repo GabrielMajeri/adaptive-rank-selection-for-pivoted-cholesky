@@ -9,7 +9,7 @@ from rich import print
 from adaptive_rank.datasets.utils import load_dataset
 from adaptive_rank.experiments import warm_up_code
 from adaptive_rank.experiments.common import SingleRankSolveResults
-from adaptive_rank.interface import NumPyArrayAdapter
+from adaptive_rank.interface import NumPyArrayAdapter, RegularizedMatrixAdapter
 from adaptive_rank.kernels import rbf_kernel
 from adaptive_rank.preconditioner import GreedilyPivotedCholeskyPreconditioner
 from adaptive_rank.solver import PreconditionedConjugateGradientSolver
@@ -114,10 +114,11 @@ def main(
     b = labeled_dataset.y_train.squeeze()
 
     print("Constructing kernel matrix using NumPy...")
-    K = rbf_kernel(points, points) + kernel_matrix_regularization_factor * np.eye(
-        N, dtype=np.float64
+    K = rbf_kernel(points, points)
+    K_unreg_adapted = NumPyArrayAdapter(K)
+    K_reg_adapted = RegularizedMatrixAdapter(
+        K_unreg_adapted, kernel_matrix_regularization_factor
     )
-    K_adapted = NumPyArrayAdapter(K)
 
     print("Warming up code...")
     warm_up_code(N)
@@ -126,13 +127,13 @@ def main(
 
     print(f"Computing pivoted Cholesky preconditioner of rank {rank}...")
     preconditioner = GreedilyPivotedCholeskyPreconditioner(
-        K_adapted, rank, preconditioner_regularization_factor, rank
+        K_unreg_adapted, rank, preconditioner_regularization_factor, rank
     )
     preconditioner.compute_full()
 
     print("Solving linear system using preconditioned conjugate gradient method...")
     solver = PreconditionedConjugateGradientSolver(
-        K_adapted, b, preconditioner, tolerance
+        K_reg_adapted, b, preconditioner, tolerance
     )
 
     solution, num_iterations = solver.solve(max_iterations)
@@ -141,7 +142,7 @@ def main(
     elapsed_time = end_time - start_time
     print(f"Elapsed time: {elapsed_time:.4f} seconds")
 
-    residual_error_norm = np.linalg.vector_norm(K_adapted @ solution - b).item()
+    residual_error_norm = np.linalg.vector_norm(K_reg_adapted @ solution - b).item()
 
     converged = (num_iterations < max_iterations) and (residual_error_norm <= tolerance)
     print(f"Solver converged: {converged}")
@@ -151,7 +152,9 @@ def main(
         num_points=N,
         dimension=D,
         seed=seed,
+        kernel_function="rbf",
         kernel_matrix_regularization_factor=kernel_matrix_regularization_factor,
+        pivoting_strategy="greedy",
         preconditioner_regularization_factor=preconditioner_regularization_factor,
         rank=rank,
         tolerance=tolerance,

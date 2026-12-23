@@ -1,7 +1,7 @@
 import math
 from abc import ABC, abstractmethod
 from enum import StrEnum
-from typing import cast, final, override
+from typing import final, override
 
 import numba
 import numpy as np
@@ -137,7 +137,13 @@ class PivotedCholeskyStrategy(StrEnum):
 
 
 class PivotedCholeskyPreconditioner(IterativePreconditioner, ABC):
-    "Iterative preconditioner based on the pivoted partial Cholesky decomposition."
+    """Iterative preconditioner based on the pivoted partial Cholesky decomposition.
+
+    Pass the unregularized kernel matrix `K` as `matrix`:
+    `update_outer()` and `apply()` add `regularization_factor * I` on-the-fly
+    to the low-rank approximation `U^T U`, resulting in an application of the operator
+      `(U^T U + regularization_factor * I)^-1`
+    """
 
     _dimension: int
     _max_rank: int
@@ -360,8 +366,15 @@ class GreedilyPivotedCholeskyPreconditioner(PivotedCholeskyPreconditioner):
         pivot_index = int(np.argmax(self._matrix_diagonal).item())
         self._indices.append(pivot_index)
 
-        pivot = cast(float, self._matrix_diagonal[pivot_index])
+        pivot = float(self._matrix_diagonal[pivot_index])
         self._pivots.append(pivot)
+
+        if pivot <= 0.0:
+            # Remaining Schur complement is numerically zero; emit a zero row so
+            # U^T U is unchanged and rank loops terminate without dividing by zero.
+            self._preconditioner_upper[self._current_inner_rank, :] = 0.0
+            self._current_inner_rank += 1
+            return
 
         # At this point, the pivot'th row of the matrix might be computed
         row = self._matrix[pivot_index]
@@ -369,7 +382,7 @@ class GreedilyPivotedCholeskyPreconditioner(PivotedCholeskyPreconditioner):
             row
             - self._preconditioner_upper[: self._current_inner_rank, [pivot_index]].mT
             @ self._preconditioner_upper[: self._current_inner_rank, :]
-        ) / math.sqrt(cast(float, self._matrix_diagonal[pivot_index]))
+        ) / math.sqrt(pivot)
         self._matrix_diagonal -= (
             self._preconditioner_upper[self._current_inner_rank, :] ** 2
         )
@@ -406,13 +419,19 @@ class UniformlyRandomPivotedCholeskyPreconditioner(PivotedCholeskyPreconditioner
         self._indices.append(pivot)
         self._available_indices.remove(pivot)
 
+        pivot_value = float(self._matrix_diagonal[pivot])
+        if pivot_value <= 0.0:
+            self._preconditioner_upper[self._current_inner_rank, :] = 0.0
+            self._current_inner_rank += 1
+            return
+
         # At this point, the pivot'th row of the matrix might be computed
         row = self._matrix[pivot]
         self._preconditioner_upper[self._current_inner_rank, :] = (
             row
             - self._preconditioner_upper[: self._current_inner_rank, [pivot]].mT
             @ self._preconditioner_upper[: self._current_inner_rank, :]
-        ) / math.sqrt(cast(float, self._matrix_diagonal[pivot]))
+        ) / math.sqrt(pivot_value)
         self._matrix_diagonal -= (
             self._preconditioner_upper[self._current_inner_rank, :] ** 2
         )
@@ -445,7 +464,16 @@ class RandomlyPivotedCholeskyPreconditioner(PivotedCholeskyPreconditioner):
         available_indices = list(self._available_indices)
 
         available_diagonal = self._matrix_diagonal[available_indices]
-        normalized_diagonal = available_diagonal / available_diagonal.sum()
+        diagonal_sum = float(available_diagonal.sum())
+        if diagonal_sum <= 0.0:
+            pivot = available_indices[0]
+            self._indices.append(pivot)
+            self._available_indices.remove(pivot)
+            self._preconditioner_upper[self._current_inner_rank, :] = 0.0
+            self._current_inner_rank += 1
+            return
+
+        normalized_diagonal = available_diagonal / diagonal_sum
 
         pivot = self._generator.choice(
             available_indices, size=1, p=normalized_diagonal
@@ -453,13 +481,19 @@ class RandomlyPivotedCholeskyPreconditioner(PivotedCholeskyPreconditioner):
         self._indices.append(pivot)
         self._available_indices.remove(pivot)
 
+        pivot_value = float(self._matrix_diagonal[pivot])
+        if pivot_value <= 0.0:
+            self._preconditioner_upper[self._current_inner_rank, :] = 0.0
+            self._current_inner_rank += 1
+            return
+
         # At this point, the pivot'th row of the matrix might be computed
         row = self._matrix[pivot]
         self._preconditioner_upper[self._current_inner_rank, :] = (
             row
             - self._preconditioner_upper[: self._current_inner_rank, [pivot]].mT
             @ self._preconditioner_upper[: self._current_inner_rank, :]
-        ) / math.sqrt(cast(float, self._matrix_diagonal[pivot]))
+        ) / math.sqrt(pivot_value)
         self._matrix_diagonal -= (
             self._preconditioner_upper[self._current_inner_rank, :] ** 2
         )

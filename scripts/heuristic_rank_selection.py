@@ -22,6 +22,7 @@ from adaptive_rank.interface import (
     LazyTensorKernelAdapter,
     MatrixInterface,
     NumPyArrayAdapter,
+    RegularizedMatrixAdapter,
 )
 from adaptive_rank.kernels import (
     KernelFunction,
@@ -74,7 +75,8 @@ def _construct_preconditioner(
 
 
 def _solve_with_rank(
-    K_adapted: MatrixInterface,
+    K_reg_adapted: MatrixInterface,
+    K_unreg_adapted: MatrixInterface,
     b: Vector,
     rank: int,
     pivoting_strategy: PivotedCholeskyStrategy,
@@ -84,14 +86,16 @@ def _solve_with_rank(
     max_iterations: int,
     label: str,
 ) -> RankSolveSummary:
-    """Solve the linear system with a preconditioner of `rank` and time the run."""
+    """Solve the regularized linear system with a preconditioner built from the unregularized
+    kernel matrix at `rank` and time the run.
+    """
     print(
         f"Solving the system using PCG with {label} preconditioner rank k = {rank}..."
     )
     start_time = perf_counter()
 
     preconditioner = _construct_preconditioner(
-        K_adapted,
+        K_unreg_adapted,
         rank,
         pivoting_strategy,
         preconditioner_regularization_factor,
@@ -100,14 +104,14 @@ def _solve_with_rank(
     preconditioner.compute_full()
 
     solver = PreconditionedConjugateGradientSolver(
-        K_adapted, b, preconditioner, tolerance
+        K_reg_adapted, b, preconditioner, tolerance
     )
     solution, num_iterations = solver.solve(max_iterations)
 
     end_time = perf_counter()
     real_elapsed_time = end_time - start_time
 
-    residual_error_norm = np.linalg.vector_norm(K_adapted @ solution - b).item()
+    residual_error_norm = np.linalg.vector_norm(K_reg_adapted @ solution - b).item()
     converged = (num_iterations < max_iterations) and (residual_error_norm <= tolerance)
 
     print(f"[{label}] Residual error norm:", residual_error_norm)
@@ -281,11 +285,15 @@ def main(
         else:
             raise ValueError(f"Unsupported kernel function: {kernel_function.value}")
 
-        K_adapted: MatrixInterface = LazyTensorKernelAdapter(
+        K_unreg_adapted: MatrixInterface = LazyTensorKernelAdapter(
             K,
             dtype=points.dtype,
-            regularization_factor=kernel_matrix_regularization_factor,
-            get_row=lambda row: rbf_kernel(points[row : row + 1], points).squeeze(),
+            get_row=lambda row: rbf_kernel(points[row : row + 1], points).squeeze(
+                axis=0
+            ),
+        )
+        K_reg_adapted: MatrixInterface = RegularizedMatrixAdapter(
+            K_unreg_adapted, kernel_matrix_regularization_factor
         )
     else:
         print("Constructing kernel matrix using NumPy...")
@@ -298,8 +306,10 @@ def main(
             K = exponential_kernel(points, points)
         else:
             raise ValueError(f"Unsupported kernel function: {kernel_function.value}")
-        K += kernel_matrix_regularization_factor * np.eye(N, dtype=np.float64)
-        K_adapted = NumPyArrayAdapter(K)
+        K_unreg_adapted = NumPyArrayAdapter(K)
+        K_reg_adapted = RegularizedMatrixAdapter(
+            K_unreg_adapted, kernel_matrix_regularization_factor
+        )
 
         end_time = perf_counter()
         print(f"Kernel matrix constructed in {end_time - start_time:.4g} seconds.")
@@ -307,7 +317,8 @@ def main(
     warm_up_code(N)
 
     rot_summary = _solve_with_rank(
-        K_adapted,
+        K_reg_adapted,
+        K_unreg_adapted,
         b,
         recommended_rank,
         pivoting_strategy,
@@ -318,7 +329,8 @@ def main(
         label="heuristic (RoT)",
     )
     sqrt_summary = _solve_with_rank(
-        K_adapted,
+        K_reg_adapted,
+        K_unreg_adapted,
         b,
         sqrt_rank,
         pivoting_strategy,
@@ -329,7 +341,8 @@ def main(
         label="sqrt(N)",
     )
     log_sqrt_summary = _solve_with_rank(
-        K_adapted,
+        K_reg_adapted,
+        K_unreg_adapted,
         b,
         log_sqrt_rank,
         pivoting_strategy,

@@ -70,6 +70,70 @@ class NumPyArrayAdapter(MatrixInterface):
         return self.matrix[row_index, :]
 
 
+class RegularizedMatrixAdapter(MatrixInterface):
+    """Wraps an existing `MatrixInterface` representing an unregularized matrix `K`
+    and applies regularization, resulting in the regularized operator
+
+      `A = K + regularization_factor * I`
+
+    The underlying matrix is not modified or copied.
+    """
+
+    matrix: MatrixInterface
+    regularization_factor: float
+
+    def __init__(self, matrix: MatrixInterface, regularization_factor: float) -> None:
+        self.matrix = matrix
+        self.regularization_factor = regularization_factor
+
+    @property
+    @override
+    def dimension(self) -> int:
+        return self.matrix.dimension
+
+    @property
+    @override
+    def ndim(self) -> int:
+        return self.matrix.ndim
+
+    @property
+    @override
+    def shape(self) -> tuple[int, int]:
+        return self.matrix.shape
+
+    @property
+    @override
+    def dtype(self) -> np.dtype:
+        return self.matrix.dtype
+
+    @override
+    def diagonal(self) -> Vector:
+        if self.regularization_factor == 0:
+            return self.matrix.diagonal().copy()
+
+        return self.matrix.diagonal() + self.regularization_factor
+
+    @override
+    def __matmul__(self, rhs: Vector) -> Vector:
+        result = self.matrix @ rhs
+
+        # Apply regularization, if required
+        if self.regularization_factor != 0:
+            result = result + self.regularization_factor * rhs
+
+        return result
+
+    @override
+    def __getitem__(self, row_index: int) -> Vector:
+        row = self.matrix[row_index].copy()
+
+        # Add the regularization factor to the diagonal entry
+        if self.regularization_factor != 0:
+            row[row_index] += self.regularization_factor
+
+        return row
+
+
 class LazyTensorKernelAdapter(MatrixInterface):
     """Implements the abstract matrix interface for a PyKeOps LazyTensor,
     representing a kernel matrix (in particular, the diagonal must be 1).
@@ -77,7 +141,6 @@ class LazyTensorKernelAdapter(MatrixInterface):
 
     tensor: LazyTensor
     _dtype: np.dtype
-    regularization_factor: float
     backend: str
     _get_row: Callable[[int], Vector] | None
 
@@ -85,13 +148,11 @@ class LazyTensorKernelAdapter(MatrixInterface):
         self,
         tensor: LazyTensor,
         dtype: np.dtype,
-        regularization_factor: float,
         backend: str | None = None,
         get_row: Callable[[int], Vector] | None = None,
     ) -> None:
         self.tensor = tensor
         self._dtype = dtype
-        self.regularization_factor = regularization_factor
         self.backend = backend or "auto"
         self._get_row = get_row
 
@@ -113,13 +174,10 @@ class LazyTensorKernelAdapter(MatrixInterface):
         return self._dtype
 
     def __matmul__(self, rhs: Vector) -> Vector:
-        return (
-            self.tensor.__matmul__(rhs, backend=self.backend)
-            + self.regularization_factor * rhs
-        )
+        return self.tensor.__matmul__(rhs, backend=self.backend)
 
     def diagonal(self) -> Vector:
-        return np.ones(self.tensor.shape[0], dtype=self.tensor.dtype)
+        return np.ones(self.tensor.shape[0], dtype=self._dtype)
 
     def __getitem__(self, row_index: int) -> Vector:
         if self._get_row is None:

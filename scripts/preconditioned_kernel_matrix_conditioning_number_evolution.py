@@ -175,8 +175,6 @@ def main(
         else:
             raise ValueError("Unsupported kernel function.")
 
-        K += kernel_matrix_regularization_factor * np.eye(N, dtype=np.float64)
-
         K_adapted = NumPyArrayAdapter(K)
         end_time = perf_counter()
         duration = end_time - start_time

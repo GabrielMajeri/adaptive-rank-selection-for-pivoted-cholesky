@@ -24,6 +24,7 @@ from adaptive_rank.interface import (
     LazyTensorKernelAdapter,
     MatrixInterface,
     NumPyArrayAdapter,
+    RegularizedMatrixAdapter,
 )
 from adaptive_rank.kernels import (
     KernelFunction,
@@ -98,12 +99,10 @@ def fit_interpolation_exponent_on_subset(
     else:
         raise ValueError("Unsupported kernel function")
 
-    K += kernel_matrix_regularization_factor * np.eye(n, dtype=np.float64)
-
-    K_adapted = NumPyArrayAdapter(K)
+    K_unreg_adapted = NumPyArrayAdapter(K)
 
     preconditioner = create_preconditioner(
-        K_adapted,
+        K_unreg_adapted,
         pivoting_strategy=pivoting_strategy,
         max_rank=n,
         regularization_factor=preconditioner_regularization_factor,
@@ -177,12 +176,13 @@ def fit_iteration_count_scaling_constant(
     else:
         raise ValueError("Unsupported kernel function")
 
-    K += kernel_matrix_regularization_factor * np.eye(n, dtype=np.float64)
-
-    K_adapted = NumPyArrayAdapter(K)
+    K_unreg_adapted = NumPyArrayAdapter(K)
+    K_reg_adapted = RegularizedMatrixAdapter(
+        K_unreg_adapted, kernel_matrix_regularization_factor
+    )
 
     preconditioner = create_preconditioner(
-        K_adapted,
+        K_unreg_adapted,
         pivoting_strategy=pivoting_strategy,
         max_rank=n,
         regularization_factor=preconditioner_regularization_factor,
@@ -221,7 +221,7 @@ def fit_iteration_count_scaling_constant(
         preconditioner.update_outer()
 
         solver = PreconditionedConjugateGradientSolver(
-            K_adapted,
+            K_reg_adapted,
             targets,
             preconditioner,
             tolerance,
@@ -396,11 +396,15 @@ def main(
         else:
             raise ValueError(f"Unsupported kernel function: {kernel_function.value}")
 
-        K_adapted: MatrixInterface = LazyTensorKernelAdapter(
+        K_unreg_adapted: MatrixInterface = LazyTensorKernelAdapter(
             K,
             dtype=points.dtype,
-            regularization_factor=kernel_matrix_regularization_factor,
-            get_row=lambda row: rbf_kernel(points[row : row + 1], points).squeeze(),
+            get_row=lambda row: rbf_kernel(points[row : row + 1], points).squeeze(
+                axis=0
+            ),
+        )
+        K_reg_adapted: MatrixInterface = RegularizedMatrixAdapter(
+            K_unreg_adapted, kernel_matrix_regularization_factor
         )
     else:
         print("Constructing kernel matrix using NumPy...")
@@ -413,15 +417,17 @@ def main(
             K = exponential_kernel(points, points)
         else:
             raise ValueError(f"Unsupported kernel function: {kernel_function.value}")
-        K += kernel_matrix_regularization_factor * np.eye(N, dtype=np.float64)
-        K_adapted = NumPyArrayAdapter(K)
+        K_unreg_adapted = NumPyArrayAdapter(K)
+        K_reg_adapted = RegularizedMatrixAdapter(
+            K_unreg_adapted, kernel_matrix_regularization_factor
+        )
 
         end_time = perf_counter()
         duration = end_time - start_time
 
         print(f"Kernel matrix constructed in {duration:.4g} seconds.")
 
-    initial_residual_error = b - K_adapted @ np.ones(len(b))
+    initial_residual_error = b - K_reg_adapted @ np.ones(len(b))
     initial_residual_error_norm = np.linalg.norm(initial_residual_error)
 
     print(f"Initial residual error norm: {initial_residual_error_norm:.4g}")
@@ -463,7 +469,7 @@ def main(
     start_time = perf_counter()
 
     preconditioner = create_preconditioner(
-        K_adapted,
+        K_unreg_adapted,
         pivoting_strategy=pivoting_strategy,
         max_rank=N,
         regularization_factor=preconditioner_regularization_factor,
@@ -588,11 +594,11 @@ def main(
     preconditioner.update_outer()
 
     solver = PreconditionedConjugateGradientSolver(
-        K_adapted, b, preconditioner, tolerance
+        K_reg_adapted, b, preconditioner, tolerance
     )
     solution, num_iterations = solver.solve(max_iterations)
 
-    residual_error_norm = np.linalg.vector_norm(K_adapted @ solution - b).item()
+    residual_error_norm = np.linalg.vector_norm(K_reg_adapted @ solution - b).item()
     print("Residual error norm:", residual_error_norm)
     print("Number of iterations:", num_iterations)
 

@@ -17,6 +17,7 @@ from adaptive_rank.interface import (
     LazyTensorKernelAdapter,
     MatrixInterface,
     NumPyArrayAdapter,
+    RegularizedMatrixAdapter,
 )
 from adaptive_rank.kernels import (
     KernelFunction,
@@ -205,11 +206,15 @@ def main(
                     f"Unsupported kernel function for PyKeOps: '{kernel_function.value}'"
                 )
 
-            K_adapted = LazyTensorKernelAdapter(
+            K_unreg_adapted: MatrixInterface = LazyTensorKernelAdapter(
                 K,
                 dtype=points.dtype,
-                regularization_factor=kernel_matrix_regularization_factor,
-                get_row=lambda row: rbf_kernel(points[row : row + 1], points).squeeze(),
+                get_row=lambda row: rbf_kernel(points[row : row + 1], points).squeeze(
+                    axis=0
+                ),
+            )
+            K_reg_adapted: MatrixInterface = RegularizedMatrixAdapter(
+                K_unreg_adapted, kernel_matrix_regularization_factor
             )
         else:
             print("Constructing kernel matrix using NumPy...")
@@ -222,8 +227,10 @@ def main(
                     f"Unsupported kernel function for NumPy: '{kernel_function.value}'"
                 )
 
-            K += kernel_matrix_regularization_factor * np.eye(N, dtype=np.float64)
-            K_adapted = NumPyArrayAdapter(K)
+            K_unreg_adapted = NumPyArrayAdapter(K)
+            K_reg_adapted = RegularizedMatrixAdapter(
+                K_unreg_adapted, kernel_matrix_regularization_factor
+            )
 
         warm_up_code(N)
 
@@ -267,7 +274,8 @@ def main(
         for target_rank in ranks_iterator:
             num_iterations, residual_error_norm, elapsed_time, converged, last_pivot = (
                 solve_system_using_pivoted_cholesky_preconditioner(
-                    K_adapted,
+                    K_reg_adapted,
+                    K_unreg_adapted,
                     b,
                     target_rank,
                     construct_pivoted_cholesky_preconditioner,
@@ -332,6 +340,7 @@ def main(
 
 def solve_system_using_pivoted_cholesky_preconditioner(
     A: MatrixInterface,
+    K: MatrixInterface,
     b: Vector,
     rank: int,
     preconditioner_factory: Callable[
@@ -340,12 +349,12 @@ def solve_system_using_pivoted_cholesky_preconditioner(
     tolerance: float,
     max_iterations: int,
 ) -> tuple[int, float, float, bool, float]:
-    """Solves the given linear system using the conjugate gradient method,
-    with the partial pivoted Cholesky factorization as a preconditioner.
+    """Solves the regularized linear system `A x = b` using the conjugate gradient method,
+    with a partial pivoted Cholesky preconditioner built from the unregularized matrix `K`.
     """
     start_time = perf_counter()
 
-    preconditioner = preconditioner_factory(A, rank)
+    preconditioner = preconditioner_factory(K, rank)
     preconditioner.compute_full()
 
     last_pivot = preconditioner.latest_pivot
